@@ -1,0 +1,173 @@
+generator client { provider = "prisma-client-js" }
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Status { ACTIVE INACTIVE }
+enum SessionState { SETUP IN_PROGRESS PAUSED FINISHED }
+enum QuestionState { OPEN COMPLETED }
+
+model AdminUser {
+  id             String   @id @default(cuid())
+  username       String   @unique
+  passwordHash   String
+  failedAttempts Int      @default(0)
+  lockedUntil    DateTime?
+  createdAt      DateTime @default(now())
+  logs           AdminActivityLog[]
+}
+
+model Game {
+  id          String   @id @default(cuid())
+  slug        String   @unique            // seen-jeem, click, kahoot, list, auction, no-repeat
+  name        String
+  description String?
+  rules       String?
+  coverId     String?
+  cover       UploadedMedia? @relation("GameCover", fields: [coverId], references: [id], onDelete: SetNull)
+  enabled     Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  content     Json?                       // game-specific content for non Seen&Jeem games
+  categories  Category[]
+  sessions    GameSession[]
+  settings    GameSetting[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  gameId      String
+  game        Game     @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  name        String
+  description String?
+  imageId     String?
+  image       UploadedMedia? @relation("CategoryImage", fields: [imageId], references: [id], onDelete: SetNull)
+  status      Status   @default(ACTIVE)
+  sortOrder   Int      @default(0)
+  questions   Question[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  @@index([gameId, status, sortOrder])
+}
+
+model Question {
+  id           String   @id @default(cuid())
+  categoryId   String
+  category     Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  text         String
+  answer       String
+  points       Int
+  hint         String?
+  timerSeconds Int?                       // null = use platform default
+  imageId      String?
+  image        UploadedMedia? @relation("QuestionImage", fields: [imageId], references: [id], onDelete: SetNull)
+  sortOrder    Int      @default(0)
+  status       Status   @default(ACTIVE)
+  history      QuestionHistory[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  @@index([categoryId, status, sortOrder])
+}
+
+model UploadedMedia {
+  id        String   @id @default(cuid())
+  filename  String   @unique
+  mimeType  String
+  sizeBytes Int
+  url       String
+  createdAt DateTime @default(now())
+  gameCovers     Game[]     @relation("GameCover")
+  categoryImages Category[] @relation("CategoryImage")
+  questionImages Question[] @relation("QuestionImage")
+}
+
+model GameSession {
+  id         String       @id @default(cuid())
+  gameId     String
+  game       Game         @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  name       String?
+  state      SessionState @default(SETUP)
+  categoryIds String[]                     // selected categories (max enforced server-side)
+  currentTeamId String?
+  timerSeconds  Int?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime @default(now())
+  teams      Team[]
+  scores     Score[]
+  history    QuestionHistory[]
+  @@index([gameId, state])
+}
+
+model Team {
+  id         String   @id @default(cuid())
+  sessionId  String
+  session    GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  name       String
+  color      String
+  turnOrder  Int
+  players    Player[]
+  scores     Score[]
+  @@unique([sessionId, turnOrder])
+}
+
+model Player {
+  id     String @id @default(cuid())
+  teamId String
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  name   String?
+}
+
+model Score {
+  id         String   @id @default(cuid())
+  sessionId  String
+  session    GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  teamId     String
+  team       Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  questionId String
+  points     Int
+  createdAt  DateTime @default(now())
+  @@unique([sessionId, questionId])        // prevents duplicate awards for one question
+}
+
+model QuestionHistory {
+  id          String   @id @default(cuid())
+  sessionId   String
+  session     GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  questionId  String
+  question    Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  state       QuestionState @default(OPEN)
+  awardedTeamId String?
+  openedAt    DateTime @default(now())
+  completedAt DateTime?
+  timerRemaining Int?
+  @@unique([sessionId, questionId])        // a question can't be played twice per game
+}
+
+model GameSetting {
+  id     String @id @default(cuid())
+  gameId String
+  game   Game   @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  key    String
+  value  Json
+  @@unique([gameId, key])
+}
+
+model PlatformSetting {
+  key   String @id                         // platformName, logoUrl, primaryColor, defaultTimer, maxTeams, maxCategories
+  value Json
+}
+
+model AdminActivityLog {
+  id        String   @id @default(cuid())
+  adminId   String?
+  admin     AdminUser? @relation(fields: [adminId], references: [id], onDelete: SetNull)
+  action    String                          // e.g. category.create, question.delete
+  entity    String
+  entityId  String?
+  meta      Json?
+  createdAt DateTime @default(now())
+  @@index([createdAt])
+}
